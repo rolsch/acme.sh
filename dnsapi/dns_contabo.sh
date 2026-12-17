@@ -1,13 +1,14 @@
 #!/usr/bin/env sh
 # shellcheck disable=SC2034
-dns_contabo_info='Contabo DNS
- Site: https://api.contabo.com
- Options:
-  Contabo_ClientID OAuth2 client id
-  Contabo_ClientSecret OAuth2 client secret
-  Contabo_APIUser API user (e-mail)
-  Contabo_APIPassword API password
-  Contabo_Zone optional zone name to pin (skips automatic zone lookup)
+dns_contabo_info='Contabo.com DNS API
+Site: contabo.com
+Docs: github.com/acmesh-official/acme.sh/wiki/dnsapi2#dns_contabo
+Options:
+ Contabo_ClientID OAuth2 client id
+ Contabo_ClientSecret OAuth2 client secret
+ Contabo_APIUser API user (e-mail)
+ Contabo_APIPassword API password
+ Contabo_Zone Optional. Zone name to pin; skips the automatic zone lookup
 '
 
 ##### BEGIN Header #####
@@ -55,11 +56,14 @@ command -v _info >/dev/null 2>&1 || _info() { echo "INFO: $*"; }
 command -v _err >/dev/null 2>&1 || _err() { echo "ERROR: $*" >&2; }
 command -v _debug >/dev/null 2>&1 || _debug() { :; }
 command -v _debug2 >/dev/null 2>&1 || _debug2() { :; }
+command -v _readaccountconf_mutable >/dev/null 2>&1 || _readaccountconf_mutable() { :; }
+command -v _saveaccountconf_mutable >/dev/null 2>&1 || _saveaccountconf_mutable() { :; }
 command -v _savedomainconf >/dev/null 2>&1 || _savedomainconf() { :; }
 
 ########  Public functions #####################
 
-#usage: Contabo_ClientID="..." Contabo_ClientSecret="..." Contabo_APIUser="..." Contabo_APIPassword="..."
+# Usage: add  _acme-challenge.www.domain.com   "XKrxpRBosdIKFzxW_CT3KLZNf6q0HG9i01zxXp5CPBs"
+# Used to add txt record
 dns_contabo_add() {
   # acme.sh passes the FULL txt domain ("_acme-challenge.example.com");
   # strip the prefix so the zone lookup and relative-name logic work on the
@@ -73,7 +77,7 @@ dns_contabo_add() {
     return 1
   fi
 
-  _contabo_init_vars || return 1
+  _contabo_load_credentials || return 1
   _contabo_save_credentials
 
   _contabo_normalize_domain "$_ca_domain" || return 1
@@ -87,7 +91,7 @@ dns_contabo_add() {
   elif [ "$_CONTABO_FQDN" = "$_CONTABO_ZONE_NAME" ]; then
     _ca_name="_acme-challenge"
   else
-    _ca_sub="${_CONTABO_FQDN%.$_CONTABO_ZONE_NAME}"
+    _ca_sub="${_CONTABO_FQDN%."$_CONTABO_ZONE_NAME"}"
     _ca_name="_acme-challenge.${_ca_sub}"
   fi
 
@@ -102,7 +106,8 @@ dns_contabo_add() {
   return 0
 }
 
-#usage: same credentials as dns_contabo_add
+# Usage: fulldomain txtvalue
+# Used to remove the txt record after validation
 dns_contabo_rm() {
   # See dns_contabo_add: acme.sh hands over the "_acme-challenge." FQDN.
   _cr_domain="${1#_acme-challenge.}"
@@ -113,7 +118,9 @@ dns_contabo_rm() {
     return 1
   fi
 
-  _contabo_init_vars || return 1
+  # rm runs in an isolated subshell (DNS-API-Dev-Guide item 7): load the
+  # persisted credentials again, same as add does.
+  _contabo_load_credentials || return 1
   _contabo_normalize_domain "$_cr_domain" || return 1
   _contabo_get_token || return 1
   _contabo_find_zone || return 1
@@ -138,9 +145,9 @@ dns_contabo_rm() {
   return 0
 }
 
+# Usage: dns_contabo_help
+# Show the setup/usage instructions. acme.sh runs this for "acme.sh --help dns_contabo".
 dns_contabo_help() {
-  cat <<EOF
-$(
   _info "Contabo DNS API plugin for acme.sh"
   _info ""
   _info "# Required credentials (Contabo customer panel -> API management):"
@@ -154,14 +161,26 @@ $(
   _info ""
   _info "# Issue a certificate (wildcards require the DNS challenge):"
   _info "acme.sh --issue --dns dns_contabo -d example.com -d '*.example.com'"
-)
-EOF
+  return 0
 }
 
 ########  Private functions #####################
 
 _contabo_init_vars() {
   _CONTABO_API_ERROR=0
+  return 0
+}
+
+# DNS-API-Dev-Guide item 5.2: credentials must be read from the acme.sh
+# account conf (first run: from the environment) and persisted so that
+# renewals work without re-entering them. add and rm run in isolated
+# subshells, so both load the credentials themselves.
+_contabo_load_credentials() {
+  Contabo_ClientID="${Contabo_ClientID:-$(_readaccountconf_mutable Contabo_ClientID)}"
+  Contabo_ClientSecret="${Contabo_ClientSecret:-$(_readaccountconf_mutable Contabo_ClientSecret)}"
+  Contabo_APIUser="${Contabo_APIUser:-$(_readaccountconf_mutable Contabo_APIUser)}"
+  Contabo_APIPassword="${Contabo_APIPassword:-$(_readaccountconf_mutable Contabo_APIPassword)}"
+  Contabo_Zone="${Contabo_Zone:-$(_readaccountconf_mutable Contabo_Zone)}"
 
   if [ -z "$Contabo_ClientID" ] || [ -z "$Contabo_ClientSecret" ] ||
     [ -z "$Contabo_APIUser" ] || [ -z "$Contabo_APIPassword" ]; then
@@ -174,19 +193,19 @@ _contabo_init_vars() {
 }
 
 _contabo_save_credentials() {
-  _savedomainconf Contabo_ClientID "$Contabo_ClientID"
-  _savedomainconf Contabo_ClientSecret "$Contabo_ClientSecret"
-  _savedomainconf Contabo_APIUser "$Contabo_APIUser"
-  _savedomainconf Contabo_APIPassword "$Contabo_APIPassword"
+  _saveaccountconf_mutable Contabo_ClientID "$Contabo_ClientID"
+  _saveaccountconf_mutable Contabo_ClientSecret "$Contabo_ClientSecret"
+  _saveaccountconf_mutable Contabo_APIUser "$Contabo_APIUser"
+  _saveaccountconf_mutable Contabo_APIPassword "$Contabo_APIPassword"
   if [ -n "$Contabo_Zone" ]; then
-    _savedomainconf Contabo_Zone "$Contabo_Zone"
+    _saveaccountconf_mutable Contabo_Zone "$Contabo_Zone"
   fi
 }
 
 _contabo_normalize_domain() {
-  _nd_fqdn=$(printf '%s' "$1" | tr 'A-Z' 'a-z')
+  _nd_fqdn=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
   case "$_nd_fqdn" in
-    \*.*) _nd_fqdn="${_nd_fqdn#*.}" ;;
+  \*.*) _nd_fqdn="${_nd_fqdn#*.}" ;;
   esac
   _nd_fqdn=$(printf '%s' "$_nd_fqdn" | sed 's/\.$//')
   if [ -z "$_nd_fqdn" ]; then
@@ -269,7 +288,7 @@ _contabo_find_zone() {
     _debug "contabo zone" "using override Contabo_Zone=$Contabo_Zone"
     # Best effort: resolve the zone name so relative record names can be computed.
     if _contabo_api GET "${_CONTABO_API}/dns/zones/${Contabo_Zone}"; then
-      _CONTABO_ZONE_NAME=$(printf '%s' "$_CONTABO_API_BODY" | _contabo_str zoneName | tr 'A-Z' 'a-z' | sed 's/\.$//')
+      _CONTABO_ZONE_NAME=$(printf '%s' "$_CONTABO_API_BODY" | _contabo_str zoneName | tr '[:upper:]' '[:lower:]' | sed 's/\.$//')
     fi
     _CONTABO_API_ERROR=0
     return 0
@@ -283,7 +302,7 @@ _contabo_find_zone() {
     while IFS='' read -r _cz_obj || [ -n "$_cz_obj" ]; do
       [ -z "$_cz_obj" ] && continue
       _cz_items=$((_cz_items + 1))
-      _cz_name=$(printf '%s' "$_cz_obj" | _contabo_str zoneName | tr 'A-Z' 'a-z' | sed 's/\.$//')
+      _cz_name=$(printf '%s' "$_cz_obj" | _contabo_str zoneName | tr '[:upper:]' '[:lower:]' | sed 's/\.$//')
       [ -z "$_cz_name" ] && continue
       case "$_CONTABO_FQDN" in
       "$_cz_name" | *."$_cz_name")
@@ -335,9 +354,9 @@ _contabo_find_txt_record() {
     while IFS='' read -r _ft_obj || [ -n "$_ft_obj" ]; do
       [ -z "$_ft_obj" ] && continue
       _ft_items=$((_ft_items + 1))
-      _ft_type=$(printf '%s' "$_ft_obj" | _contabo_str type | tr 'A-Z' 'a-z')
+      _ft_type=$(printf '%s' "$_ft_obj" | _contabo_str type | tr '[:upper:]' '[:lower:]')
       [ "$_ft_type" = "txt" ] || continue
-      _ft_name=$(printf '%s' "$_ft_obj" | _contabo_str name | tr 'A-Z' 'a-z' | sed 's/\.$//')
+      _ft_name=$(printf '%s' "$_ft_obj" | _contabo_str name | tr '[:upper:]' '[:lower:]' | sed 's/\.$//')
       [ "$_ft_name" = "$_ft_target" ] || continue
       _ft_data=$(printf '%s' "$_ft_obj" | _contabo_str data)
       _ft_id=$(printf '%s' "$_ft_obj" | _contabo_num recordId)
